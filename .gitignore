@@ -1,5 +1,7 @@
 *.blend1
 .gitmessage
+dist/
+*.zip
 
 # Byte-compiled / optimized / DLL files
 __pycache__/

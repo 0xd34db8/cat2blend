@@ -1,0 +1,34 @@
+schema_version = "1.0.0"
+
+id = "cat2blend"
+version = "1.0.0"
+name = "Tamsoft CAT Importer (cat2blend)"
+tagline = "Import Tamsoft .cat models, textures, and .tmo animations"
+maintainer = "0xd34db8 (forked from DeniZka)"
+type = "add-on"
+
+website = "https://github.com/0xd34db8/cat2blend"
+
+tags = ["Import-Export", "Animation", "Rigging"]
+
+blender_version_min = "5.0.0"
+
+license = [
+  "SPDX:Apache-2.0",
+]
+
+[permissions]
+files = "Import Tamsoft .cat models, textures, and .tmo animations"
+
+[build]
+paths_exclude_pattern = [
+  "/.git*",
+  "/open_meshes.blend",
+  "/shader_test.blend",
+  "/doc/",
+  "/stuff/",
+  "/dist/",
+  "/scripts/verify_import.py",
+  "**/__pycache__/",
+  "*.zip",
+]

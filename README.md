@@ -1,61 +1,68 @@
-# cat2blend
-Imports Tamsoft models into blender
+# cat2blend (Blender 5.0+ Edition)
 
-Testing on Senran Kagura Estival Versus models
+Blender 5.0+ Extension, GUI importer, and headless CLI tool for Tamsoft `.cat` containers (`.tmd` models, DDS textures, and `.tmo` animations).
 
-Most parts was reversed by my self
+## Supported Versions & Tested Games
 
-Some parts was adviced by [Random Talking Bush](https://www.vg-resource.com/thread-29836.html). Thx bro, you saves bones tips
+- **Blender:** `5.0+` (verified headless on Blender `5.1.1`)
+- **Tested Games:**
+  - *Senran Kagura: Estival Versus* (`.cat` models + `.tmo` motions)
+  - *Senran Kagura Burst Re:Newal* (`.tmo` motions via `Motion Only` / `--motion-only`)
 
-I'm using linux, so modify windows paths by your self. Sory win guys
+## Fork Attribution & Modifications
 
-#### whats works:
-- cat file parser
-- mesh parser (with bones)
-- texture parser
-- animations
-#### whats in plan:
-- armatures merging (when you customize your character)
+This repository (`0xd34db8/cat2blend`) is a cross-platform Blender 5.0+ fork of [DeniZka/cat2blend](https://github.com/DeniZka/cat2blend) by **Denis S. Badanin**, retaining the upstream **Apache License 2.0** ([LICENSE](LICENSE)). Original Tamsoft bone tip research was credited upstream to **Random Talking Bush**.
 
-#### how to use
-1. open scripting tab
-2. in any text windows select script choose "open_model_with.."
-3. play this script
-4. select any file with model or animation
-    
-#### how to load character poperly
-Every actor got two types of meshes lower armateured and polygoned (_L) and higher (_H).
-Also there are two types of actions. For H and L armatures. 
-_hr action is for hair, _wpn is for weapon, _hd is for face mimic.
-You you need to set same action with different suffix to different body parts
+Key modifications from upstream:
+- **Standalone Python modules:** Extracted and modernized the complete importer scripts out of `open_meshes.blend` into `scripts/`.
+- **Cross-platform paths:** Replaced Linux `/tmp` and hardcoded `/` joins with `pathlib.Path` and `tempfile.gettempdir()`.
+- **Blender 5.0+ Slotted Actions:** Replaced removed `action.fcurves`, `action.groups`, and `action.id_root` calls with `bpy_extras.anim_utils` slotted channelbags, bulk `foreach_set("co", ...)` keyframe writes, and a safe `action_slot` / `action_slot_handle` binding helper to avoid a Blender 5.1.1 crash when reassigning auto-bound slots.
+- **Blender 4.1–5.1 mesh & shader cleanup:** Removed deprecated `use_auto_smooth` / `auto_smooth_angle` / split-normal calls, migrated vertex colors to `color_attributes`, updated Principled BSDF sockets (`Specular IOR Level`, `Emission Color`, `Emission Strength`, `Alpha`, `Normal`), replaced implicit operator contexts with `bpy.context.temp_override(...)`, and guarded untextured shaders (such as `effect_joint`).
+- **`--motion-only` mode:** Added `motion_only=True` filtering in `Catcat` so *Burst Re:Newal* motion `.cat` containers skip mesh and GNF texture parsing.
+- **Extension packaging & CLI:** Added `blender_manifest.toml`, `File -> Import -> Tamsoft (.cat)` (`import_scene.tamsoft_cat`), and `import_cat_file(...)` / `cat2blend.py` CLI entrypoints.
 
-There is an some of order
-- load some buras (texture only)
-- load face
-- load hair
-    - in hair aramture object set face armature as a parent
-- load body
-    - select another body's texture skin_*** (it loads with face)
-    - hide unwanted cloth meshes
-    - add second material 'outline**skin' to every skin body parts (if you want toon like outlines to body)
-- load pantsu
-    - change pants armature object parent a body armature (no bone) OR
-    - swap pants object parent to an body armature (pants armature remove)
-    - hide unwanted pants meshes
-- rotate face armature to x = -90
-- in face armature add constrain 'child of'
-    - set constraint boject to armature and bone to 'head'
-- select armature and set its action
-- joy
+## Installation (Blender 5.0+ Extension)
 
-#### how to reset characher pose
-sometimes some pose can overlap some another pose. Looks creepy
-better way to reset pose
-1. choose bones to reset
-2. set pose mode
-3. select all bones (A)
-4. reset pose, rotation, scale (ALT+G, ALT+R, ALT+S)
+1. Download the release `cat2blend-*.zip` (or build it from source with `blender --command extension build --source-dir . --output-dir dist`).
+2. Drag and drop the `.zip` into Blender, or open **Edit -> Preferences -> Get Extensions -> Install from Disk...** and select the `.zip`.
+3. Import files via **File -> Import -> Tamsoft (.cat)**.
 
-![blender](doc/hello_blender.png)
-![blender1](doc/hello_blender1.png)
-![blender2](doc/hello_blender2.png)
+Sidebar options in the file browser:
+- **Motion Only:** Skip mesh and texture parsing (use for motion `.cat` files, especially *Burst Re:Newal*).
+- **Action Prefix:** Optional prefix prepended to created Blender Action names (e.g., `ev_`, `brn_`).
+- **Use Active Armature:** Bind imported motion actions to the currently active armature when available.
+
+## Headless CLI & Python API
+
+```bash
+# Import a model .cat container
+blender --background --factory-startup --python cat2blend.py -- path/to/model.cat
+
+# Import motions only with a custom action prefix
+blender --background --factory-startup --python cat2blend.py -- path/to/pl01_act.cat --action-prefix brn_ --motion-only
+
+# Run the verification suite against local game files
+blender --background --factory-startup --python scripts/verify_import.py -- \
+  --ev-model path/to/ev/model/wpn01_L.cat \
+  --ev-model path/to/ev/model/pl01_00_L.cat \
+  --ev-motion path/to/ev/motion/pl01_act.cat \
+  --brn-motion path/to/brn/motion/pl01_act.cat
+```
+
+Python API:
+
+```python
+from cat2blend import import_cat_file
+
+import_cat_file("path/to/pl01_00_L.cat")
+import_cat_file("path/to/pl01_act.cat", action_prefix="ev_", motion_only=True)
+```
+
+## Notes on Modular `_L` Rigs & Action Suffixes
+
+- **Rest bone orientation:** `cat2blend` builds bones pointing vertically along `+Z` (resulting in a `+90°` X rest `matrix_local`). When attaching modular child armatures to body bones via a `Child Of` constraint (e.g., face rig to `head`, katana `weapon00` to `weapon_R`, scabbard `weapon01` to `weapon_L`, summons/VFX to `ido`), set the constraint `inverse_matrix` to a `-90°` X rotation (`Matrix.Rotation(-math.pi / 2, 4, 'X')`) with zero local offset. Hair armatures parent directly to the face armature with identity transform.
+- **Companion action suffixes:** Motion containers pair base body clips with optional companion `.tmo` entries:
+  - `<base>`: Body armature (note: standalone facial clips such as `*_ct_face_*` and `*_headact_*` target the face armature).
+  - `_hd`: Face armature
+  - `_hr`: Hair armature
+  - `_wp00`, `_wp01`, `_wp02`: Weapon / summon armatures (`weapon00`, `weapon01`, `weapon02`)

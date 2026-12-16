@@ -1,5 +1,13 @@
-"""Headless Blender 5.1 verification suite for cat2blend."""
+"""Headless Blender 5.1 verification suite for cat2blend.
 
+Pass target .cat paths via CLI flags (after `--`) or environment variables:
+  --ev-model   (or CAT2BLEND_EV_MODELS, pathsep-delimited)
+  --ev-motion  (or CAT2BLEND_EV_MOTION)
+  --brn-motion (or CAT2BLEND_BRN_MOTION)
+"""
+
+import argparse
+import os
 import sys
 from collections import Counter
 from pathlib import Path
@@ -17,6 +25,26 @@ from scripts.anim2blend import assign_slotted_action
 
 def reset_scene():
     bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def _create_dummy_armature():
+    """Create a minimal single-bone armature when testing motions without a model."""
+    arm_data = bpy.data.armatures.new("verify_dummy_arm")
+    arm_obj = bpy.data.objects.new("verify_dummy_arm", arm_data)
+    bpy.context.scene.collection.objects.link(arm_obj)
+    bpy.context.view_layer.objects.active = arm_obj
+    with bpy.context.temp_override(
+        active_object=arm_obj,
+        object=arm_obj,
+        selected_objects=[arm_obj],
+        selected_editable_objects=[arm_obj],
+    ):
+        bpy.ops.object.mode_set(mode='EDIT')
+        bn = arm_data.edit_bones.new('root')
+        bn.head = (0.0, 0.0, 0.0)
+        bn.tail = (0.0, 0.0, 0.05)
+        bpy.ops.object.mode_set(mode='OBJECT')
+    return arm_obj
 
 
 def verify_model(filepath: str, label: str):
@@ -56,7 +84,12 @@ def verify_motions(filepath: str, prefix: str, label: str, target_armature):
     first_populated_pair = None
 
     for rec in report:
-        sig = (rec['magic'], hex(rec['type1']) if rec['type1'] is not None else None, hex(rec['type2']) if rec['type2'] is not None else None, rec['keyfr_len'])
+        sig = (
+            rec['magic'],
+            hex(rec['type1']) if rec['type1'] is not None else None,
+            hex(rec['type2']) if rec['type2'] is not None else None,
+            rec['keyfr_len'],
+        )
         header_sigs[sig] += 1
         if rec['header_notes']:
             header_notes.append((rec['name'], rec['header_notes']))
@@ -80,7 +113,7 @@ def verify_motions(filepath: str, prefix: str, label: str, target_armature):
     assert total_fcurves > 0, f"{label}: expected non-zero channelbag F-curves"
     assert first_populated_pair is not None, f"{label}: expected at least one populated action"
 
-    # Verify Slotted Action binding onto the imported armature works without crashing.
+    # Verify Slotted Action binding onto the target armature works without crashing.
     test_act, test_slot = first_populated_pair
     assign_slotted_action(target_armature, test_act, test_slot)
     assert target_armature.animation_data.action == test_act
@@ -112,29 +145,62 @@ def verify_motions(filepath: str, prefix: str, label: str, target_armature):
     }
 
 
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="blender --background --factory-startup --python scripts/verify_import.py --",
+        description="Verify cat2blend model and motion imports headlessly in Blender 5.1+.",
+    )
+    parser.add_argument(
+        "--ev-model",
+        action="append",
+        default=[],
+        help="Path to an Estival Versus model .cat file (repeatable; env: CAT2BLEND_EV_MODELS)",
+    )
+    parser.add_argument(
+        "--ev-motion",
+        default=os.environ.get("CAT2BLEND_EV_MOTION", ""),
+        help="Path to an Estival Versus motion .cat file (env: CAT2BLEND_EV_MOTION)",
+    )
+    parser.add_argument(
+        "--brn-motion",
+        default=os.environ.get("CAT2BLEND_BRN_MOTION", ""),
+        help="Path to a Burst Re:Newal motion .cat file (env: CAT2BLEND_BRN_MOTION)",
+    )
+    return parser
+
+
 def main():
-    reset_scene()
-    verify_model(r"A:\ART\SenranKagura\ev\model\wpn01_L.cat", "ev/model/wpn01_L.cat")
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
-    reset_scene()
-    _, _, pl_armatures = verify_model(r"A:\ART\SenranKagura\ev\model\pl01_00_L.cat", "ev/model/pl01_00_L.cat")
-    target_arm = pl_armatures[0]
+    ev_models = list(args.ev_model)
+    if not ev_models and os.environ.get("CAT2BLEND_EV_MODELS"):
+        ev_models = [p for p in os.environ["CAT2BLEND_EV_MODELS"].split(os.pathsep) if p]
 
-    ev_stats = verify_motions(
-        r"A:\ART\SenranKagura\ev\motion\pl01_act.cat",
-        "ev_",
-        "ev/motion/pl01_act.cat",
-        target_arm,
-    )
-    brn_stats = verify_motions(
-        r"A:\ART\SenranKagura\brn\motion\pl01_act.cat",
-        "brn_",
-        "brn/motion/pl01_act.cat",
-        target_arm,
-    )
+    if not ev_models and not args.ev_motion and not args.brn_motion:
+        parser.print_help()
+        print("\nNo test inputs provided; exiting cleanly.")
+        return
 
-    assert len(ev_stats['failed_entries']) == 0, f"EV failed entries: {ev_stats['failed_entries']}"
-    assert len(brn_stats['failed_entries']) == 0, f"BRN failed entries: {brn_stats['failed_entries']}"
+    target_arm = None
+    for model_path in ev_models:
+        reset_scene()
+        _, _, armatures = verify_model(model_path, Path(model_path).name)
+        target_arm = armatures[0]
+
+    if (args.ev_motion or args.brn_motion) and target_arm is None:
+        reset_scene()
+        target_arm = _create_dummy_armature()
+
+    if args.ev_motion:
+        ev_stats = verify_motions(args.ev_motion, "ev_", Path(args.ev_motion).name, target_arm)
+        assert len(ev_stats['failed_entries']) == 0, f"EV failed entries: {ev_stats['failed_entries']}"
+
+    if args.brn_motion:
+        brn_stats = verify_motions(args.brn_motion, "brn_", Path(args.brn_motion).name, target_arm)
+        assert len(brn_stats['failed_entries']) == 0, f"BRN failed entries: {brn_stats['failed_entries']}"
+
     print("\nALL BLENDER 5.1 VERIFICATION CHECKS PASSED.")
 
 
